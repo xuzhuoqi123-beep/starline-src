@@ -43,6 +43,7 @@ class _WindowShim:
         self._hwnd = 0
         self._client = None
         self._win_at = 0.0
+        self.cfg = type("Cfg", (), {"game_window_title": "", "game_process": ""})()
 
     _refresh_window = None      # 在用例里绑到 App._refresh_window
 
@@ -54,7 +55,8 @@ def test_refresh_window_accepts_rect_whose_origin_is_large(monkeypatch):
     rect = [2000, 50, 2800, 950]
     calls = {"find": 0}
 
-    monkeypatch.setattr(app_mod, "find_window", lambda: (calls.__setitem__("find", calls["find"] + 1) or 7))
+    monkeypatch.setattr(app_mod, "find_window",
+                        lambda *args, **kwargs: (calls.__setitem__("find", calls["find"] + 1) or 7))
     monkeypatch.setattr(app_mod, "client_rect", lambda _hwnd: tuple(rect))
 
     shim = _WindowShim()

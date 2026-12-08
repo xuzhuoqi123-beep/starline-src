@@ -7,11 +7,12 @@
 
 ## 支持范围（先看这个再用）
 
-这个工具只在**下面这一套环境**上开发和实测过。其它组合没有验证，**不做适配保证**。
+小地图几何在**下面这一套环境**上量过。窗口识别默认认日服标题 `AzurPromiliaJP`。
+其它组合没有验证，**不做适配保证**。
 
 | 项目 | 实测环境 |
 |---|---|
-| 游戏 | 《蓝色星原：旅谣》国服 PC 版，**官方启动器**启动（进程 `AzurPromilia.exe`） |
+| 游戏 | 《蓝色星原：旅谣》日服 PC 版，窗口标题 **`AzurPromiliaJP`**（任务栏缩略图上的标题；exe 名不参与默认匹配） |
 | 系统 | Windows 11 家庭版 中文版 24H2（10.0.26300） |
 | 机型 | 一台 2023 代游戏本（独显 + 集显双显卡） |
 | CPU / 内存 | Intel Core i9-14900HX / 32 GB |
@@ -21,17 +22,20 @@
 | 抓屏 | Windows Graphics Capture（窗口捕获） |
 | 权限 | 普通用户，不需要管理员 |
 
-不在这张表里的情况（日服 / 渠道服 / 云游戏 / 其它启动器、其它分辨率或界面缩放、独占全屏、
-多屏不同 DPI、系统缩放不是 150%）**不保证能用**：小地图的位置和大小是按 2560×1600 等比算的，
-界面缩放不是 100% 时定位会偏、甚至锁不上；独占全屏在部分机器上抓到的是黑帧。
+窗口按标题找日服客户端。小地图的位置和大小仍是按 2560×1600、界面缩放 100% 量的固定几何
+（代码里没有第二套裁剪、模板或文案）。渠道服 / 云游戏 / 其它启动器、其它分辨率或界面缩放、独占全屏、
+多屏不同 DPI、系统缩放不是 150% **不保证能用**：界面缩放不是 100% 时定位会偏、甚至锁不上；
+独占全屏在部分机器上抓到的是黑帧。标题对不上时用下面的配置改匹配条件，不用改代码。
 
 > 为什么不自动适配：1.08/1.09 试过"实测小地图 + 按实测值规整"，结果是叠层位置跟着测量抖动（乱飘），
 > 而且并没有解决"卡在等待定位"，所以整体回退到 1.07 的固定几何。要改，先在这套环境之外拿到可复现的证据。
 
 ## 仓库内容
 
-这是 **Starline 的源码仓**（可运行、可复现），不是发行仓。发行件（单文件 exe）在
-[Releases](https://github.com/starchfurrycon/starline/releases)，本仓不重复放二进制。
+这是 **Starline 的源码仓**（可运行、可复现）。本仓库不附带打好的 exe，也没有 GitHub Actions
+打包产物。在 Windows 上按下面的「构建与测试」打出 `dist\Starline.exe`。
+上游 [starchfurrycon/starline Releases](https://github.com/starchfurrycon/starline/releases)
+按国服进程名找窗口，不包含这里的日服标题匹配。
 
 ```
 starline/          产品代码（定位 / 导航 / 罗盘 / 小地图叠层 / 窗口 / 抓屏）
@@ -48,20 +52,62 @@ starline-onefile.spec  PyInstaller 打包配置（单文件 exe 的复现入口�
 **不随仓库分发**（体积/版权原因）：`research/`（398 帧录像回归语料）、`assets/source-images/`（攻略图原件）、
 `assets/strokes/`（手绘笔画）。缺这些时测试自动跳过、工具用 `--image` 指向自备文件即可，详见 [ATTRIBUTION.md](ATTRIBUTION.md)。
 
+## 日服窗口
+
+默认在可见顶层窗口里找标题**恰好**是 `AzurPromiliaJP` 的那一个（大小写敏感，不多不少）。
+日服 exe 名没有写死。找到窗口之后，Windows Graphics Capture 用这个窗口自己的标题抓它的画面；
+标题为空时抓屏起不来。
+
+匹配失败时，改 `%LOCALAPPDATA%\Starline\config.json`（没有这个文件就新建；删掉整个
+`%LOCALAPPDATA%\Starline` 等于恢复出厂）。两个键都空、或文件里没有这两项，行为与默认相同：
+
+```json
+{
+  "game_window_title": "",
+  "game_process": ""
+}
+```
+
+| 填写 | 效果 |
+|---|---|
+| 都空 | 标题恰好是 `AzurPromiliaJP` |
+| 只填 `game_window_title` | 改按这个标题精确匹配，不再认默认标题。首尾空格会去掉 |
+| 只填 `game_process` | 改按 exe 文件名匹配，不再看标题。`Client.exe`、`client`、`D:\jp\Client.EXE` 都可以，大小写不敏感，路径只取文件名 |
+| 两个都填 | 标题或进程名对上一个就行 |
+
+先看实际标题和 exe 名再填。源码：
+
+    python -m tools.entry --diag
+
+打包后的 `Starline.exe` 没有控制台，同一段输出在 `%LOCALAPPDATA%\Starline\data\cli.log`：
+
+    Starline.exe --diag
+
+日志里有一行 `游戏窗口：hwnd=… title=… exe=…`。把看到的标题抄进 `game_window_title`，
+或把 exe 抄进 `game_process`，保存后再开。
+
 ## 构建与测试
 
+在 Windows 10/11 64 位上打单文件 `Starline.exe`（Python 3.13 实测，不需要管理员）。
+仓库里没有 GitHub Actions 打包流程，Actions 页面不会出现可下载的 exe，按下面的步骤在本机打。
+
+    py -3.13 -m venv .venv
+    .venv\Scripts\activate
+    python -m pip install -U pip
     pip install numpy opencv-python dxcam pillow pywin32 skia-python pywebview windows-capture pyinstaller
 
-    # 预生成底图缓存（首次约 8 s，之后从 cache/ 读）
+    # 预生成底图缓存。starline-onefile.spec 会把 cache\ 打进 exe；跳过这步打包会缺地图
     python -c "from starline import mapdata; m=mapdata.MapData(); [(m.level8(r), m.level(r,2)) for r in m.regions]"
 
-    python -m pytest -q                              # 测试
-    python -m tools.entry --selftest                  # 离线自检（路线 + 罗盘渲染）
-    python -m tools.entry --diag                      # 环境体检（窗口/分辨率/抓屏/权限）
-    python -m tools.entry                             # 起窗口（选图 → 开始导航）
-    python -m PyInstaller -y starline-onefile.spec    # 打单文件 exe 到 dist/
+    python -m pytest -q
+    python -m tools.entry --selftest
+    python -m PyInstaller -y starline-onefile.spec
 
-> Windows 10/11 64 位，Python 3.13 实测；不需要管理员权限。
+产物是 `dist\Starline.exe`。`config.json`、日志、缓存都在 `%LOCALAPPDATA%\Starline`，不在 exe 旁边。
+
+    python -m tools.entry --diag       # 环境体检（窗口标题 / exe / 分辨率 / 抓屏）
+    python -m tools.entry              # 起窗口（选图 → 开始导航）
+    dist\Starline.exe                  # 打包后的同一个窗口
 
 ---
 
@@ -137,10 +183,11 @@ z2 带尺度重估精修、雾/字形/覆盖三重掩膜、运动窗跟踪、con
 
     pip install numpy opencv-python dxcam pillow pywin32 skia-python pywebview windows-capture
     python -m tools.entry              # 窗口：选图 → 开始导航
-    python -m tools.entry --diag       # 环境体检
+    python -m tools.entry --diag       # 环境体检（含日服窗口标题 / exe）
     python -m tools.entry --selftest   # 离线自检
 
-前置：游戏用窗口或无边框全屏，左上角小地图可见。热键 `Ctrl+Alt+M` 显隐。
+前置：日服客户端已开，窗口标题是 `AzurPromiliaJP`（对不上就改 `config.json`，见上文）。
+游戏用窗口或无边框全屏，左上角小地图可见。热键 `Ctrl+Alt+M` 显隐。
 
 ### 单文件程序，运行时不产生多余文件
 

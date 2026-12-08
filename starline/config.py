@@ -64,6 +64,14 @@ class Config:
     # ---- 只跑这一张图（None = 自动识别）
     region: str | None = None
 
+    # ---- 游戏窗口（日服）
+    # 两个都留空：匹配窗口标题恰好是 AzurPromiliaJP 的可见顶层窗口。
+    # 任一非空：改用这里的标题和/或进程名（都填时，对上一个即可），不再套用默认标题。
+    # 进程名大小写不敏感，可带或不带 .exe，也可以写完整路径（只用文件名）。
+    # 标题按任务栏上的原文精确匹配（写入时会去掉首尾空格）。
+    game_window_title: str = ""
+    game_process: str = ""
+
     def scaled(self, client: tuple[int, int]) -> "Config":
         """返回几何匹配给定客户区尺寸的副本。"""
         w, h = client
@@ -86,6 +94,8 @@ class Config:
                 continue
             if key in ("minimap_center", "roi") and isinstance(value, list):
                 value = tuple(value)
+            if key in ("game_window_title", "game_process"):
+                value = "" if value is None else str(value)
             setattr(self, key, value)
         return self
 

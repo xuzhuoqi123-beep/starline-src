@@ -8,21 +8,30 @@ from __future__ import annotations
 import ctypes
 import ctypes.wintypes as w
 
-user32 = ctypes.WinDLL("user32", use_last_error=True)
-user32.SetProcessDpiAwarenessContext.restype = w.BOOL
+try:  # 非 Windows 上仍要能 import（测试与离线回放）
+    user32 = ctypes.WinDLL("user32", use_last_error=True)
+except (AttributeError, OSError):  # pragma: no cover
+    user32 = None
+if user32 is not None:
+    user32.SetProcessDpiAwarenessContext.restype = w.BOOL
 
 
 def dpi_aware() -> None:
     """Per-monitor v2；失败再退回 system aware。"""
-    try:
-        if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
-            return
-    except (AttributeError, OSError):
-        pass
+    if user32 is not None:
+        try:
+            if user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):
+                return
+        except (AttributeError, OSError):
+            pass
     try:
         ctypes.WinDLL("shcore").SetProcessDpiAwareness(2)
     except (AttributeError, OSError):
-        user32.SetProcessDPIAware()
+        if user32 is not None:
+            try:
+                user32.SetProcessDPIAware()
+            except (AttributeError, OSError):
+                pass
 
 
 def _pid_of(hwnd: int) -> int:
