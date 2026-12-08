@@ -26,6 +26,7 @@ import dxcam                                                          # noqa: E4
 
 from starline.capture import client_rect, find_window                 # noqa: E402
 from starline.config import Config                                    # noqa: E402
+from starline.gameid import game_target                                # noqa: E402
 from starline.overlay import BarWindow                                # noqa: E402
 from starline.winutil import elevation_of, self_elevated              # noqa: E402
 
@@ -55,7 +56,9 @@ def main(argv: list[str] | None = None) -> int:
     args = ap.parse_args(argv)
     w, h = (int(v) for v in args.size.lower().split("x"))
 
-    hwnd = 0 if args.no_game else find_window()
+    cfg = Config().load()
+    hwnd = 0 if args.no_game else find_window(
+        game_target(cfg.game_window_title, cfg.game_process))
     box = client_rect(hwnd) if hwnd else (0, 0, 1920, 1080)
     x, y = box[0] + 220, box[1] + 220
     print("游戏窗口：%s  区域=(%d,%d)"

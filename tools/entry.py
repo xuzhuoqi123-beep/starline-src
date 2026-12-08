@@ -184,13 +184,26 @@ def diag() -> int:
     except Exception as exc:                                   # noqa: BLE001
         _out("窗口可用性检查失败：%s" % exc)
     try:
-        from starline.capture import client_rect, find_window
-        from starline.overlay import foreground_is_game
+        from starline.capture import (client_rect, find_window, foreground_matches,
+                                      process_basename, window_title)
+        from starline.config import Config
+        from starline.gameid import game_target
         from starline.winutil import self_elevated
-        hwnd = find_window()
-        _out("游戏窗口：%s" % ("未找到" if not hwnd else "hwnd=%d client=%s" % (
-            hwnd, client_rect(hwnd))))
-        _out("前台是游戏：%s" % foreground_is_game())
+        cfg = Config().load()
+        target = game_target(cfg.game_window_title, cfg.game_process)
+        _out("游戏窗口目标：title=%s process=%s" % (
+            ",".join(target.titles) or "-",
+            ",".join(target.processes) or "-"))
+        hwnd = find_window(target)
+        if not hwnd:
+            _out("游戏窗口：未找到（默认匹配标题 AzurPromiliaJP；"
+                 "可在 %LOCALAPPDATA%\\Starline\\config.json 设置 "
+                 "game_window_title / game_process）")
+        else:
+            _out("游戏窗口：hwnd=%d title=%r exe=%s client=%s" % (
+                hwnd, window_title(hwnd), process_basename(hwnd) or "-",
+                client_rect(hwnd)))
+        _out("前台是游戏：%s" % foreground_matches(target))
         _out("本进程提权：%s" % self_elevated())
     except Exception:
         _out(traceback.format_exc())

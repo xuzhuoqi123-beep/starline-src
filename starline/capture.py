@@ -12,6 +12,8 @@ import time
 
 import numpy as np
 
+from starline.gameid import GameTarget, game_target, window_matches
+
 try:  # 非 Windows 上仍要能 import（离线回放用）
     _user32 = ctypes.windll.user32
     _kernel32 = ctypes.windll.kernel32
@@ -19,8 +21,9 @@ try:  # 非 Windows 上仍要能 import（离线回放用）
 except AttributeError:  # pragma: no cover
     _user32 = _kernel32 = _shcore = None
 
-GAME_PROCESS = "AzurPromilia"
 _PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+# 见 overlay.py：非 Windows 没有 WINFUNCTYPE，这里同样只为能 import / 单测。
+_WINFUNCTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
 
 
 def set_dpi_aware() -> bool:
@@ -63,7 +66,7 @@ def monitors() -> list[Monitor]:
     if _user32 is None:
         return [Monitor(0, 0, 1920, 1080)]
     found: list[Monitor] = []
-    proc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
+    proc = _WINFUNCTYPE(wt.BOOL, wt.HMONITOR, wt.HDC, ctypes.POINTER(wt.RECT), wt.LPARAM)
 
     def callback(hmon, _hdc, _rect, _data):
         info = _MONITORINFO()
@@ -97,38 +100,98 @@ def foreground_window() -> int:
     return int(_user32.GetForegroundWindow()) if _user32 is not None else 0
 
 
-def find_window(process_name: str = GAME_PROCESS) -> int | None:
-    """按可执行文件名查找可见的顶层窗口句柄。"""
-    if _user32 is None:
+def window_title(hwnd: int) -> str:
+    """顶层窗口标题。只读，空句柄或非 Windows 返回空串。"""
+    if _user32 is None or not hwnd:
+        return ""
+    length = int(_user32.GetWindowTextLengthW(hwnd) or 0)
+    buffer = ctypes.create_unicode_buffer(length + 1)
+    _user32.GetWindowTextW(hwnd, buffer, length + 1)
+    return buffer.value
+
+
+def window_pid(hwnd: int) -> int:
+    """窗口所属进程 ID。查不到返回 0。不打开进程、不读内存。"""
+    if _user32 is None or not hwnd:
+        return 0
+    pid = wt.DWORD()
+    _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
+    return int(pid.value or 0)
+
+
+def same_process(a: int, b: int) -> bool:
+    """两个窗口是不是同一个进程。任一句柄没有 pid 时不算。"""
+    pa, pb = window_pid(a), window_pid(b)
+    return bool(pa) and pa == pb
+
+
+def process_basename(hwnd: int) -> str | None:
+    """进程映像的文件名（可含 .exe）。QueryFullProcessImageNameW，不读内存。"""
+    if _user32 is None or _kernel32 is None or not hwnd:
         return None
-    target = (process_name if process_name.lower().endswith(".exe")
-              else process_name + ".exe").lower()
-    hits: list[int] = []
-    proc = ctypes.WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
+    pid = window_pid(hwnd)
+    if not pid:
+        return None
+    handle = _kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+    if not handle:
+        return None
+    try:
+        size = wt.DWORD(1024)
+        buffer = ctypes.create_unicode_buffer(1024)
+        if not _kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+            return None
+        return buffer.value.rsplit("\\", 1)[-1]
+    finally:
+        _kernel32.CloseHandle(handle)
+
+
+def list_visible_hwnds() -> list[int]:
+    """可见顶层窗口，EnumWindows 的顺序。"""
+    if _user32 is None:
+        return []
+    found: list[int] = []
+    proc = _WINFUNCTYPE(wt.BOOL, wt.HWND, wt.LPARAM)
 
     def callback(hwnd, _data):
-        if not _user32.IsWindowVisible(hwnd):
-            return True
-        pid = wt.DWORD()
-        _user32.GetWindowThreadProcessId(hwnd, ctypes.byref(pid))
-        if not pid.value:
-            return True
-        handle = _kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid.value)
-        if not handle:
-            return True
-        try:
-            size = wt.DWORD(1024)
-            buffer = ctypes.create_unicode_buffer(1024)
-            if not _kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
-                return True
-            if buffer.value.rsplit("\\", 1)[-1].lower() == target:
-                hits.append(int(hwnd))
-        finally:
-            _kernel32.CloseHandle(handle)
+        if _user32.IsWindowVisible(hwnd):
+            found.append(int(hwnd))
         return True
 
     _user32.EnumWindows(proc(callback), 0)
-    return hits[0] if hits else None
+    return found
+
+
+def find_window(target: GameTarget | None = None) -> int | None:
+    """查找游戏的可见顶层窗口。
+
+    默认匹配标题恰好是 ``AzurPromiliaJP`` 的窗口（日服）。配置里的
+    ``game_window_title`` / ``game_process`` 经 game_target() 传进来时改按那一组匹配。
+    标题已经对上就不再 OpenProcess。
+    """
+    target = target or game_target()
+    if not target.titles and not target.processes:
+        return None
+    for hwnd in list_visible_hwnds():
+        title = window_title(hwnd) if target.titles else ""
+        if window_matches(None, title, target):
+            return hwnd
+        if target.processes and window_matches(process_basename(hwnd), "", target):
+            return hwnd
+    return None
+
+
+def foreground_matches(target: GameTarget | None = None) -> bool:
+    """前台窗口是不是当前要认的游戏窗口。标题对上时不查进程映像。"""
+    target = target or game_target()
+    hwnd = foreground_window()
+    if not hwnd:
+        return False
+    title = window_title(hwnd) if target.titles else ""
+    if window_matches(None, title, target):
+        return True
+    if not target.processes:
+        return False
+    return window_matches(process_basename(hwnd), "", target)
 
 
 def roi_for_client(client_size: tuple[int, int], cfg) -> tuple[int, int, int, int]:

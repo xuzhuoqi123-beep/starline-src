@@ -4,7 +4,7 @@
 - 不是全屏覆盖：只有 width x height 的一条带，位置由前台窗口客户区推出。
 - per-pixel alpha 必须走 UpdateLayeredWindow；color-key 会毁掉抗锯齿。
 - WS_EX_LAYERED|WS_EX_TRANSPARENT|WS_EX_TOOLWINDOW|WS_EX_NOACTIVATE：穿透、不进 Alt-Tab、不夺焦。
-- 对游戏进程只读可执行名（GetWindowThreadProcessId + QueryFullProcessImageNameW），
+- 对游戏窗口只读标题和进程映像名（GetWindowTextW / QueryFullProcessImageNameW），
   不注入、不读内存、不模拟输入、不改游戏窗口。
 """
 from __future__ import annotations
@@ -56,9 +56,17 @@ _HGDIOBJ = wintypes.HGDIOBJ
 _VOIDP = ctypes.c_void_p
 _LPCWSTR = wintypes.LPCWSTR
 
-_user32 = ctypes.WinDLL("user32", use_last_error=True)
-_gdi32 = ctypes.WinDLL("gdi32", use_last_error=True)
-_kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+def _windll(name: str):
+    """非 Windows 上 WinDLL 不存在：返回 None，让定位/导航测试仍能 import。"""
+    try:
+        return ctypes.WinDLL(name, use_last_error=True)
+    except (AttributeError, OSError):  # pragma: no cover
+        return None
+
+
+_user32 = _windll("user32")
+_gdi32 = _windll("gdi32")
+_kernel32 = _windll("kernel32")
 
 
 class _WNDCLASSEX(ctypes.Structure):
@@ -105,57 +113,61 @@ class _MSG(ctypes.Structure):
                 ("lParam", ctypes.c_ssize_t), ("time", _DWORD), ("pt", _POINT)]
 
 
-_WNDPROC = ctypes.WINFUNCTYPE(_LRESULT, _HWND, _UINT, ctypes.c_size_t, ctypes.c_ssize_t)
+# WINFUNCTYPE 是 Win32 stdcall。非 Windows 的 CPython 没有它；退回 CFUNCTYPE
+# 只为让本模块能被 import（测试），不会在那种环境下真的注册窗口类。
+_WINFUNCTYPE = getattr(ctypes, "WINFUNCTYPE", ctypes.CFUNCTYPE)
+_WNDPROC = _WINFUNCTYPE(_LRESULT, _HWND, _UINT, ctypes.c_size_t, ctypes.c_ssize_t)
 
-_user32.DefWindowProcW.argtypes = [_HWND, _UINT, ctypes.c_size_t, ctypes.c_ssize_t]
-_user32.DefWindowProcW.restype = _LRESULT
-_user32.RegisterClassExW.argtypes = [ctypes.POINTER(_WNDCLASSEX)]
-_user32.RegisterClassExW.restype = wintypes.WORD
-_user32.CreateWindowExW.argtypes = [_DWORD, _LPCWSTR, _LPCWSTR, _DWORD, ctypes.c_int, ctypes.c_int,
-                                    ctypes.c_int, ctypes.c_int, _HWND, wintypes.HMENU,
-                                    wintypes.HINSTANCE, _VOIDP]
-_user32.CreateWindowExW.restype = _HWND
-_user32.DestroyWindow.argtypes = [_HWND]
-_user32.IsWindow.argtypes = [_HWND]
-_user32.ShowWindow.argtypes = [_HWND, ctypes.c_int]
-_user32.SetWindowPos.argtypes = [_HWND, _HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
-                                 ctypes.c_int, _UINT]
-_user32.GetWindowLongW.argtypes = [_HWND, ctypes.c_int]
-_user32.GetWindowLongW.restype = ctypes.c_long
-_user32.UpdateLayeredWindow.argtypes = [_HWND, _HDC, ctypes.POINTER(_POINT), ctypes.POINTER(_SIZE),
-                                        _HDC, ctypes.POINTER(_POINT), _DWORD,
-                                        ctypes.POINTER(_BLENDFUNCTION), _DWORD]
-_user32.SetWindowDisplayAffinity.argtypes = [_HWND, _DWORD]
-_user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
-_user32.GetForegroundWindow.restype = _HWND
-_user32.IsWindowVisible.argtypes = [_HWND]
-_user32.GetWindowRect.argtypes = [_HWND, ctypes.POINTER(_RECT)]
-_user32.WindowFromPoint.argtypes = [_POINT]
-_user32.WindowFromPoint.restype = _HWND
-_user32.GetWindowThreadProcessId.argtypes = [_HWND, ctypes.POINTER(_DWORD)]
-_user32.GetWindowThreadProcessId.restype = _DWORD
-_user32.TranslateMessage.argtypes = [ctypes.POINTER(_MSG)]
-_user32.DispatchMessageW.argtypes = [ctypes.POINTER(_MSG)]
-_user32.DispatchMessageW.restype = _LRESULT
-_user32.PeekMessageW.argtypes = [ctypes.POINTER(_MSG), _HWND, _UINT, _UINT, _UINT]
-_user32.GetClientRect.argtypes = [_HWND, ctypes.POINTER(_RECT)]
-_user32.ClientToScreen.argtypes = [_HWND, ctypes.POINTER(_POINT)]
-_user32.SetProcessDPIAware.restype = wintypes.BOOL
-_gdi32.CreateCompatibleDC.argtypes = [_HDC]
-_gdi32.CreateCompatibleDC.restype = _HDC
-_gdi32.CreateDIBSection.argtypes = [_HDC, ctypes.POINTER(_BITMAPINFO), _UINT,
-                                   ctypes.POINTER(_VOIDP), wintypes.HANDLE, _DWORD]
-_gdi32.CreateDIBSection.restype = _HBITMAP
-_gdi32.SelectObject.argtypes = [_HDC, _HGDIOBJ]
-_gdi32.SelectObject.restype = _HGDIOBJ
-_gdi32.DeleteObject.argtypes = [_HGDIOBJ]
-_gdi32.DeleteDC.argtypes = [_HDC]
-_kernel32.OpenProcess.argtypes = [_DWORD, wintypes.BOOL, _DWORD]
-_kernel32.OpenProcess.restype = wintypes.HANDLE
-_kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-_kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, _DWORD, wintypes.LPWSTR,
-                                                 ctypes.POINTER(_DWORD)]
-_kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+if _user32 is not None:
+    _user32.DefWindowProcW.argtypes = [_HWND, _UINT, ctypes.c_size_t, ctypes.c_ssize_t]
+    _user32.DefWindowProcW.restype = _LRESULT
+    _user32.RegisterClassExW.argtypes = [ctypes.POINTER(_WNDCLASSEX)]
+    _user32.RegisterClassExW.restype = wintypes.WORD
+    _user32.CreateWindowExW.argtypes = [_DWORD, _LPCWSTR, _LPCWSTR, _DWORD, ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, _HWND, wintypes.HMENU,
+                                        wintypes.HINSTANCE, _VOIDP]
+    _user32.CreateWindowExW.restype = _HWND
+    _user32.DestroyWindow.argtypes = [_HWND]
+    _user32.IsWindow.argtypes = [_HWND]
+    _user32.ShowWindow.argtypes = [_HWND, ctypes.c_int]
+    _user32.SetWindowPos.argtypes = [_HWND, _HWND, ctypes.c_int, ctypes.c_int, ctypes.c_int,
+                                     ctypes.c_int, _UINT]
+    _user32.GetWindowLongW.argtypes = [_HWND, ctypes.c_int]
+    _user32.GetWindowLongW.restype = ctypes.c_long
+    _user32.UpdateLayeredWindow.argtypes = [_HWND, _HDC, ctypes.POINTER(_POINT), ctypes.POINTER(_SIZE),
+                                            _HDC, ctypes.POINTER(_POINT), _DWORD,
+                                            ctypes.POINTER(_BLENDFUNCTION), _DWORD]
+    _user32.SetWindowDisplayAffinity.argtypes = [_HWND, _DWORD]
+    _user32.SetWindowDisplayAffinity.restype = wintypes.BOOL
+    _user32.GetForegroundWindow.restype = _HWND
+    _user32.IsWindowVisible.argtypes = [_HWND]
+    _user32.GetWindowRect.argtypes = [_HWND, ctypes.POINTER(_RECT)]
+    _user32.WindowFromPoint.argtypes = [_POINT]
+    _user32.WindowFromPoint.restype = _HWND
+    _user32.GetWindowThreadProcessId.argtypes = [_HWND, ctypes.POINTER(_DWORD)]
+    _user32.GetWindowThreadProcessId.restype = _DWORD
+    _user32.TranslateMessage.argtypes = [ctypes.POINTER(_MSG)]
+    _user32.DispatchMessageW.argtypes = [ctypes.POINTER(_MSG)]
+    _user32.DispatchMessageW.restype = _LRESULT
+    _user32.PeekMessageW.argtypes = [ctypes.POINTER(_MSG), _HWND, _UINT, _UINT, _UINT]
+    _user32.GetClientRect.argtypes = [_HWND, ctypes.POINTER(_RECT)]
+    _user32.ClientToScreen.argtypes = [_HWND, ctypes.POINTER(_POINT)]
+    _user32.SetProcessDPIAware.restype = wintypes.BOOL
+    _gdi32.CreateCompatibleDC.argtypes = [_HDC]
+    _gdi32.CreateCompatibleDC.restype = _HDC
+    _gdi32.CreateDIBSection.argtypes = [_HDC, ctypes.POINTER(_BITMAPINFO), _UINT,
+                                       ctypes.POINTER(_VOIDP), wintypes.HANDLE, _DWORD]
+    _gdi32.CreateDIBSection.restype = _HBITMAP
+    _gdi32.SelectObject.argtypes = [_HDC, _HGDIOBJ]
+    _gdi32.SelectObject.restype = _HGDIOBJ
+    _gdi32.DeleteObject.argtypes = [_HGDIOBJ]
+    _gdi32.DeleteDC.argtypes = [_HDC]
+    _kernel32.OpenProcess.argtypes = [_DWORD, wintypes.BOOL, _DWORD]
+    _kernel32.OpenProcess.restype = wintypes.HANDLE
+    _kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    _kernel32.QueryFullProcessImageNameW.argtypes = [wintypes.HANDLE, _DWORD, wintypes.LPWSTR,
+                                                     ctypes.POINTER(_DWORD)]
+    _kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
 
 
 WM_MOUSEACTIVATE = 0x0021
@@ -249,9 +261,19 @@ def foreground_exe_name() -> str | None:
         _kernel32.CloseHandle(handle)
 
 
-def foreground_is_game(exe: str = "AzurPromilia") -> bool:
-    name = foreground_exe_name()
-    return bool(name) and name.lower() == exe.lower()
+def foreground_is_game(exe: str | None = None) -> bool:
+    """前台是不是游戏。
+
+    不传 exe：按日服窗口标题 ``AzurPromiliaJP``（或 config 之外的内置默认）。
+    传入 exe：只按这个进程名认，不再看标题。导航进程自己走 capture.foreground_matches，
+    以便带上 config.json 里的标题/进程覆盖。
+    """
+    from starline.capture import foreground_matches
+    from starline.gameid import game_target
+
+    if exe is None:
+        return foreground_matches()
+    return foreground_matches(game_target(process=exe))
 
 
 _LIVE: "set[object]" = set()

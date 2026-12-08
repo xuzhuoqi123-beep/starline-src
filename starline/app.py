@@ -22,10 +22,12 @@ import time
 import numpy as np
 
 from starline import hud, mapdata, mini_hud, routefix, winutil
-from starline.capture import Capture, client_rect, find_window, foreground_window, roi_for_client
+from starline.capture import (Capture, client_rect, find_window, foreground_matches,
+                               foreground_window, roi_for_client, same_process)
 from starline.config import USER_ROOT, Config
+from starline.gameid import game_target
 from starline.guidance import Guidance, Phase
-from starline.overlay import BarWindow, bar_geometry, foreground_is_game
+from starline.overlay import BarWindow, bar_geometry
 from starline.pose import Pose
 from starline.pose_engine import PoseEngine
 
@@ -393,9 +395,13 @@ class App:
         with self._lock:
             return self._guid
 
+    def _target(self):
+        """当前配置要认的游戏窗口。空配置 = 日服标题 AzurPromiliaJP。"""
+        return game_target(self.cfg.game_window_title, self.cfg.game_process)
+
     def _foreground(self) -> bool:
         """前台是不是游戏。0.1 s 缓存：绘制循环 60 Hz + 定位循环 20 Hz 都要问它，
-        而每次问都要 OpenProcess + 查映像名，没必要每帧都做一遍完整系统调用。"""
+        没必要每帧都读一遍窗口标题或进程映像名。"""
         now = time.perf_counter()
         if now - self._fg_at < FOREGROUND_TTL_S:
             return self._fg_ok
@@ -405,12 +411,17 @@ class App:
 
     def _foreground_now(self) -> bool:
         try:
-            if self._hwnd and foreground_window() == self._hwnd:
+            fg = foreground_window()
+            if self._hwnd and fg == self._hwnd:
+                return True
+            # 日服 exe 名未知：同一个进程的对话框标题不是 AzurPromiliaJP，
+            # 仍按 pid 认作游戏。只比较进程 ID，不读内存。
+            if self._hwnd and fg and same_process(self._hwnd, fg):
                 return True
         except Exception:
             pass
         try:
-            return foreground_is_game()
+            return foreground_matches(self._target())
         except Exception:
             return False
 
@@ -424,9 +435,9 @@ class App:
     def _refresh_window(self) -> bool:
         """刷新游戏窗口句柄与客户区矩形（都是 (left, top, right, bottom)）。
 
-        句柄按 WINDOW_TTL_S 缓存：find_window() 要枚举所有顶层窗口、每个都 OpenProcess
-        查一次映像名，绘制环 60 Hz + 定位环 20 Hz 各调一次纯属浪费。客户区矩形仍然
-        逐帧读——窗口被拖动/改尺寸时必须立刻跟上，这一步只有两个 GDI 调用。
+        句柄按 WINDOW_TTL_S 缓存：find_window() 要枚举所有顶层窗口（按标题匹配时
+        不再逐个 OpenProcess），绘制环 60 Hz + 定位环 20 Hz 各调一次纯属浪费。客户区
+        矩形仍然逐帧读——窗口被拖动/改尺寸时必须立刻跟上，这一步只有两个 GDI 调用。
         """
         now = time.perf_counter()
         if self._hwnd and (now - self._win_at) < WINDOW_TTL_S:
@@ -435,7 +446,7 @@ class App:
                 self._client = box
                 return True
             self._hwnd = 0                       # 句柄失效（窗口关了/进程退了）：重查
-        hwnd = find_window()
+        hwnd = find_window(game_target(self.cfg.game_window_title, self.cfg.game_process))
         box = client_rect(hwnd) if hwnd else None
         self._win_at = now
         if not box or box[2] <= box[0] or box[3] <= box[1]:
